@@ -3,10 +3,17 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag-name:
+        description: 'Existing release tag to bump in Homebrew (for example, v0.5.7)'
+        required: true
+        type: string
 
 jobs:
   release:
     name: Build and Release
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -20,10 +27,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      - name: Set output
-        id: vars
-        run: echo ::set-output name=tag::${GITHUB_REF#refs/*/}
-        # this sets ${{ steps.vars.outputs.tag }}
       - name: set rust version
         run: rustup update ${{ matrix.toolchain }} && rustup default ${{ matrix.toolchain }}
       - name: Build project
@@ -36,23 +39,32 @@ jobs:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: target/release/${{ matrix.asset_name }}
           asset_name: ${{ matrix.asset_name }}
-          tag: ${{ steps.vars.outputs.tag }}
+          tag: ${{ github.ref_name }}
 
   bump:
     name: Bump Homebrew formula
     runs-on: ubuntu-latest
     needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
     steps:
-      - name: Set output
-        id: vars
-        run: echo ::set-output name=tag::${GITHUB_REF#refs/*/}
-        # this sets ${{ steps.vars.outputs.tag }}
+      - name: Verify published release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag-name }}
+        run: |
+          is_draft=$(gh release view --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' -- "$RELEASE_TAG")
+          if [[ "$is_draft" != false ]]; then
+            echo "Select a published release tag." >&2
+            exit 1
+          fi
       - name: Open PR for formula
-        uses: mislav/bump-homebrew-formula-action@v3
+        uses: mislav/bump-homebrew-formula-action@v4.2
         with:
           formula-name: tzbuddy
           homebrew-tap: gbagnoli/homebrew-tzbuddy
           base-branch: main
           create-pullrequest: true
+          tag-name: ${{ inputs.tag-name || github.ref_name }}
         env:
           COMMITTER_TOKEN: ${{ secrets.COMMITTER_TOKEN }}
