@@ -9,20 +9,15 @@ use thiserror::Error;
 pub static REGIONS: LazyLock<BTreeMap<&'static str, BTreeSet<Option<&'static str>>>> =
     LazyLock::new(|| {
         let mut res: BTreeMap<&'static str, BTreeSet<Option<&'static str>>> = BTreeMap::new();
-        for tz in TZ_VARIANTS.iter() {
+        for tz in &TZ_VARIANTS {
             let name = tz.name();
             let mut parts = name.split('/');
             let region = parts.next().unwrap_or("Unknown");
             let location = parts.next();
-            match res.get_mut(&region) {
-                Some(tzs) => {
-                    tzs.insert(location);
-                }
-                None => {
-                    let mut tzs = BTreeSet::new();
-                    tzs.insert(location);
-                    res.insert(region, tzs);
-                }
+            if let Some(tzs) = res.get_mut(region) {
+                tzs.insert(location);
+            } else {
+                res.insert(region, BTreeSet::from([location]));
             }
         }
         res
@@ -40,31 +35,30 @@ pub enum TzbuddyError {
 
 pub type Result<T> = std::result::Result<T, TzbuddyError>;
 
+/// Returns timezones in a region, or the available regions when no region is specified.
+///
+/// # Errors
+/// Returns [`TzbuddyError::RegionNotFound`] when the requested region is unknown.
 pub fn get_region_timezones(arg: Option<String>) -> Result<Vec<String>> {
     let mut res = Vec::new();
-    match arg {
-        Some(region) => match REGIONS.get(&region.as_str()) {
+    if let Some(region) = arg {
+        match REGIONS.get(region.as_str()) {
             Some(tzs) => {
-                for tz in tzs.iter() {
-                    match tz {
-                        Some(x) => {
-                            res.push(format!("{region}/{x}"));
-                        }
-                        None => {
-                            res.push(region.clone());
-                        }
-                    }
+                for tz in tzs {
+                    res.push(match tz {
+                        Some(location) => format!("{region}/{location}"),
+                        None => region.clone(),
+                    });
                 }
                 Ok(res)
             }
             None => Err(TzbuddyError::RegionNotFound(region)),
-        },
-        None => {
-            for region in REGIONS.keys() {
-                res.push(region.to_string());
-            }
-            Ok(res)
         }
+    } else {
+        for region in REGIONS.keys() {
+            res.push(region.to_string());
+        }
+        Ok(res)
     }
 }
 
@@ -77,8 +71,8 @@ pub struct TimezoneHours {
 }
 
 impl TimezoneHours {
-    fn naive_local_timestamp(tz: &Tz, date: DateTime<Utc>) -> i64 {
-        date.with_timezone(tz).naive_local().and_utc().timestamp()
+    fn naive_local_timestamp(tz: Tz, date: DateTime<Utc>) -> i64 {
+        date.with_timezone(&tz).naive_local().and_utc().timestamp()
     }
 }
 // ordering here might seem "backwards" but we want eastern TZs to come first i.e. they are
@@ -109,6 +103,10 @@ pub enum SortOrder {
     West,
 }
 
+/// Parses the supplied UTC date or returns the current UTC time.
+///
+/// # Errors
+/// Returns [`TzbuddyError::InvalidDate`] when the supplied date does not match the expected format.
 pub fn get_utc_date(cmdline_date: Option<String>) -> Result<DateTime<Utc>> {
     match cmdline_date {
         Some(date) => {
@@ -121,12 +119,17 @@ pub fn get_utc_date(cmdline_date: Option<String>) -> Result<DateTime<Utc>> {
     }
 }
 
+/// Calculates displayed hourly values for each timezone.
+///
+/// # Panics
+/// Panics if shifting a timestamp by the requested hour offset exceeds the supported date range.
+#[must_use]
 pub fn calculate_timezone_hours(
     tzs: Vec<(String, Tz)>,
     date: DateTime<Utc>,
     span: i32,
     am_pm: bool,
-    sort_order: SortOrder,
+    sort_order: &SortOrder,
 ) -> Vec<TimezoneHours> {
     let half_span = (span / 2) - 1;
     let mut tzhours = Vec::new();
@@ -169,10 +172,10 @@ pub fn calculate_timezone_hours(
             name: tz_str,
             tz,
             hours,
-            sort_timestamp: TimezoneHours::naive_local_timestamp(&tz, date),
+            sort_timestamp: TimezoneHours::naive_local_timestamp(tz, date),
         });
     }
-    match sort_order {
+    match *sort_order {
         SortOrder::None => tzhours,
         SortOrder::East => {
             tzhours.sort();
@@ -185,6 +188,8 @@ pub fn calculate_timezone_hours(
     }
 }
 
+/// Builds the display table for the calculated timezone hours.
+#[must_use]
 pub fn generate_table(
     tz_hours: Vec<TimezoneHours>,
     date: DateTime<Utc>,

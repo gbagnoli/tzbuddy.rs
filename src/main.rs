@@ -12,14 +12,16 @@ use tzbuddy::{
 #[clap(author = clap::crate_authors!("\n"))]
 #[clap(version=clap::crate_version!())]
 #[clap(about=clap::crate_description!())]
+#[allow(clippy::struct_excessive_bools)]
 struct Cli {
     /// Which timezone(s) to display.
-    /// List at: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
+    /// List at <https://en.wikipedia.org/wiki/List_of_tz_database_time_zones>
     #[clap(short = 'z', long = "tz")]
     timezones: Vec<String>,
     /// list timezones for a given continent.
     /// If no continent is set, then prints continents
     #[clap(short = 'L', long = "list-timezones")]
+    #[allow(clippy::option_option)]
     list_timezones: Option<Option<String>>,
     /// Do not order timezones
     #[clap(short = 'O', long = "no-order", group = "order")]
@@ -98,7 +100,7 @@ fn main() -> Result<()> {
         Some(span) => span,
     };
     let ampm = cli.ampm || config.ampm;
-    let tzhours = calculate_timezone_hours(timezones, date, span, ampm, sort_order);
+    let tzhours = calculate_timezone_hours(timezones, date, span, ampm, &sort_order);
     generate_table(tzhours, date, cli.noheader || config.noheader, ampm).printstd();
     Ok(())
 }
